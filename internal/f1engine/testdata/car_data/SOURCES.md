@@ -22,7 +22,7 @@ compressed = compressor.compress(payload) + compressor.flush()
 print(base64.b64encode(compressed).decode("ascii"))
 ```
 
-The plaintext is 138 bytes with no trailing newline; its `\u0020` escape remains
+The plaintext is 138 bytes with no trailing newline. Its `\u0020` escape remains
 six literal ASCII bytes. The compressed stream is 120 bytes. The Go test reads
 the fixed token and compares the complete normalized result against the exact
 plaintext, topic, UTC timestamp, and feed source. It does not regenerate the
@@ -35,8 +35,8 @@ The wrapper timestamp `2032-04-05T08:07:09.123456789+02:00` normalizes to
 `timestamp`. Nested objects, arrays, scalars, and the escaped text test opaque
 byte preservation. The `CarData.z` topic in `normalization_cases.json` tests compression suffix
 removal only. Separate pure `CarData` reducer tests in `topics_cardata_test.go`
-use compact, independently authored synthetic JSON exercising the GREEN
-[CarData Field Adapter](../../../../docs/architecture.md#cardata-field-adapter)
+use compact, independently authored synthetic JSON exercising the
+[field metric](../../../../docs/architecture.md#metrics)
 contract (`Entries`, `Utc`, `Cars`, and `Channels` `0`, `2`, `3`, `4`, `45`,
 including `104` sentinel exclusion and absent channel `45`).
 
@@ -46,7 +46,7 @@ The first record of the official
 [2025 British Grand Prix race CarData archive](https://livetiming.formula1.com/static/2025/2025-07-06_British_Grand_Prix/2025-07-06_Race/CarData.z.jsonStream)
 was retrieved on 2026-09-16. Its JSON string content used standard base64 encoding
 of a raw-DEFLATE stream that inflated to JSON. These are the prior source
-observations supporting the normalization representation; the synthetic vector
+observations supporting the normalization representation. The synthetic vector
 above exercises that contract independently.
 
 The archive's UTF-8 BOM, CRLF records, and relative-time prefix were stream framing,

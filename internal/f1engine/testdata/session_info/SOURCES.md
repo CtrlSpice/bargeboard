@@ -2,9 +2,8 @@
 
 `classification_cases.json` contains 20 independently authored synthetic
 descriptors. Each has `synthetic: true`, which the tests validate. The payloads
-were written from the accepted [Session Coverage](../../../../docs/architecture.md#session-coverage),
-[descriptor grammar](../../../../docs/architecture.md#descriptor-grammar), and
-[Unicode rules](../../../../docs/architecture.md#u2-sessioninfo-isolation-and-issue-results).
+were written from the [session identity rules](../../../../docs/architecture.md#session-identity)
+and [input boundaries](../../../../docs/architecture.md#input-boundaries).
 They are not captured sessions or anonymized archive records.
 
 Meeting names, incidental identifiers, schedules, and ignored metadata are
@@ -31,7 +30,7 @@ identity, route, UTC schedule, and offset. Tests compare the complete parse
 result, including availability and issues, and preserve the input bytes. Expected
 values are not computed by the production parser or from the fixture fields.
 
-| Synthetic cases | Accepted behavior retained |
+| Synthetic cases | Accepted behaviour retained |
 |---|---|
 | `2021_preseason_practice_1`, `2022_preseason_practice_2`, `2022_preseason_practice_3` | First testing-name era, both seasons, days 1–3. |
 | `2023_preseason_practice_1`, `2024_preseason_practice_2`, `2024_preseason_practice_3` | Middle testing-name era, both seasons, days 1–3. |
@@ -46,8 +45,7 @@ values are not computed by the production parser or from the fixture fields.
 
 ## Prior Observations and Research References
 
-The prior archive observations informed the already accepted rules; their scope
-and limitations remain recorded in [Live Timing Session Identity](../../../../docs/architecture.md#live-timing-session-identity).
+The archive observations below informed the session identity rules.
 The synthetic fixtures exercise those rules but are not new evidence of what F1
 sent, when a session ran, or which source fields were present.
 
