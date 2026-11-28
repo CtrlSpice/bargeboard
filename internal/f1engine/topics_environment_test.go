@@ -107,7 +107,9 @@ func TestWeatherLexicalDomain(t *testing.T) {
 }
 func radioPatch(t *testing.T, s teamRadioState, o sessionObservation, captures string) (teamRadioState, Effects) {
 	t.Helper()
-	s, e, err := reduceTeamRadio(s, o, []byte(`{"Captures":`+captures+`}`), fieldRoster(), func(n int64, at time.Time) bool { return n == 1 && !at.Before(fieldTime(0)) })
+	s, e, err := reduceTeamRadio(s, o, []byte(`{"Captures":`+captures+`}`), fieldRoster(), func(n int64, at time.Time) (observationOwner, bool) {
+		return observationOwner{driver: n}, n == 1 && !at.Before(fieldTime(0))
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +126,89 @@ func TestLiveRadioRejectsInitialFeedArray(t *testing.T) {
 	_, e = radioPatch(t, s, o, `{"0":`+capture+`}`)
 	if len(e.logs) != 1 {
 		t.Fatal(e)
+	}
+}
+
+func TestRadioSpanAtCaptureTime(t *testing.T) {
+	for _, tc := range []struct {
+		name, phase           string
+		second, wantLap       int64
+		exportRoot, wantTrace bool
+	}{
+		{"mid lap", "q1", 15, 1, true, true},
+		{"shared lap boundary", "q1", 20, 2, true, true},
+		{"no lap at root end", "q1", 40, 0, true, true},
+		{"unresolved qualifying phase", "", 15, 0, true, true},
+		{"unexported root", "q1", 15, 0, false, false},
+		{"before root", "q1", 10, 0, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := sessionFixture()
+			o.Identity.sessionType, o.Identity.sessionName = "qualifying", "qualifying"
+			r := Reduction{State: State{drivers: fieldRoster()}}
+			lap := spanEffect{kind: spanLap, identity: o.Identity, driverNumber: 1, phase: tc.phase, stintOrdinal: 1, lapNumber: 1, startTime: fieldTime(10), endTime: fieldTime(20)}
+			r.add(Effects{spans: []spanEffect{lap}})
+			lap.lapNumber, lap.startTime, lap.endTime = 2, fieldTime(20), fieldTime(30)
+			r.add(Effects{spans: []spanEffect{lap}})
+			if tc.exportRoot {
+				r.add(Effects{spans: []spanEffect{{kind: spanDriverSession, identity: o.Identity, driverNumber: 1, startTime: fieldTime(11), endTime: fieldTime(40)}}})
+			}
+			raw := fmt.Sprintf(`{"Captures":{"0":{"RacingNumber":"1","Path":"TeamRadio/ABC_1_20250101_000000.mp3","Utc":"%s"}}}`, fieldTime(tc.second).Format(time.RFC3339))
+			e, err := r.State.apply(o, Update{Topic: "TeamRadio", Payload: []byte(raw)})
+			if err != nil || len(e.logs) != 1 {
+				t.Fatal(err, e)
+			}
+			log := e.logs[0]
+			want := logEffect{hasTrace: tc.wantTrace}
+			if tc.wantTrace {
+				want.traceID = DeterministicTraceID(o.Identity, 1)
+				want.spanID = DeterministicRootSpanID(o.Identity, 1)
+			}
+			if tc.wantLap > 0 {
+				want.spanID = DeterministicLapSpanID(o.Identity, 1, tc.phase, tc.wantLap)
+			}
+			wantAttrs := []keyValue{intAttr("f1.team_radio.index", 0), strAttr("f1.team_radio.path", "TeamRadio/ABC_1_20250101_000000.mp3"), intAttr("f1.driver.number", 1), strAttr("f1.driver.acronym", "ABC")}
+			if tc.wantLap > 0 {
+				wantAttrs = append(wantAttrs, intAttr("f1.lap.number", tc.wantLap))
+			}
+			if log.hasTrace != want.hasTrace || log.traceID != want.traceID || log.spanID != want.spanID || !slices.Equal(log.attrs, wantAttrs) {
+				t.Fatalf("got trace %v, span %v, attrs %v", log.traceID, log.spanID, log.attrs)
+			}
+		})
+	}
+}
+
+func TestRadioSpanDuringOpenSession(t *testing.T) {
+	o := sessionFixture()
+	r := Reduction{State: State{drivers: fieldRoster()}}
+	r.add(Effects{spans: []spanEffect{{kind: spanLap, identity: o.Identity, driverNumber: 1, stintOrdinal: 1, lapNumber: 1, startTime: fieldTime(10), endTime: fieldTime(20)}}})
+	r.State.timing.drivers = map[int64]timingDriver{
+		1: {
+			driverRegistryEntry: driverRegistryEntry{number: 1},
+			root:                spanEffect{kind: spanDriverSession, identity: o.Identity, driverNumber: 1, startTime: fieldTime(10)},
+			lap:                 lapTiming{span: spanEffect{kind: spanLap, identity: o.Identity, driverNumber: 1, stintOrdinal: 1, lapNumber: 2, startTime: fieldTime(20)}},
+		},
+	}
+	for _, tc := range []struct {
+		name    string
+		second  int64
+		wantLap int64
+	}{
+		{"active open lap", 25, 2},
+		{"delayed clip from earlier exported lap", 15, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := fmt.Sprintf(`{"Captures":{"%d":{"RacingNumber":"1","Path":"TeamRadio/ABC_1_20250101_000000.mp3","Utc":"%s"}}}`, tc.second, fieldTime(tc.second).Format(time.RFC3339))
+			e, err := r.State.apply(o, Update{Topic: "TeamRadio", Payload: []byte(raw)})
+			if err != nil || len(e.logs) != 1 {
+				t.Fatal(err, e)
+			}
+			log := e.logs[0]
+			wantSpan := DeterministicLapSpanID(o.Identity, 1, "", tc.wantLap)
+			if !log.hasTrace || log.traceID != DeterministicTraceID(o.Identity, 1) || log.spanID != wantSpan {
+				t.Fatalf("got trace %v span %v, want lap %d (%v)", log.traceID, log.spanID, tc.wantLap, wantSpan)
+			}
+		})
 	}
 }
 

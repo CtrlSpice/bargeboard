@@ -3,6 +3,8 @@ package f1engine
 import (
 	"cmp"
 	"time"
+
+	"go.opentelemetry.io/collector/pdata/pcommon"
 )
 
 // observationOwner identifies the observation independently of its metric attributes.
@@ -42,6 +44,13 @@ func (s *carDataState) resolveTicks(driver timingDriver) {
 	}
 }
 
+func (o observationOwner) lapSpanID(id SessionInfoIdentity) pcommon.SpanID {
+	if !o.lapResolved {
+		return pcommon.SpanID{}
+	}
+	return DeterministicLapSpanID(id, o.driver, o.phase, o.lap)
+}
+
 func (o observationOwner) exemplar(id SessionInfoIdentity, at time.Time) exemplarEffect {
 	x := exemplarEffect{timestamp: at, traceID: DeterministicTraceID(id, o.driver), spanID: DeterministicRootSpanID(id, o.driver), filteredAttrs: []keyValue{intAttr("f1.driver.number", o.driver), strAttr("f1.driver.acronym", o.acronym)}, order: [3]int64{o.driver, o.lap, o.sector}}
 	if o.lap > 0 {
@@ -51,7 +60,7 @@ func (o observationOwner) exemplar(id SessionInfoIdentity, at time.Time) exempla
 		x.filteredAttrs = append(x.filteredAttrs, intAttr("f1.sector.number", o.sector))
 	}
 	if o.lapResolved {
-		span := DeterministicLapSpanID(id, o.driver, o.phase, o.lap)
+		span := o.lapSpanID(id)
 		if o.sector > 0 {
 			span = DeterministicSectorSpanID(id, o.driver, o.phase, o.lap, o.sector)
 		}

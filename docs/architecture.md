@@ -209,6 +209,12 @@ and rainfall transitions can also produce logs. Source time and observation
 time have separate OTLP fields. High-frequency position and car samples do
 not produce a log per sample.
 
+A `f1.team_radio.available` log has no trace link unless the driver's active or
+exported session root covers the log timestamp (capture time, or publication
+time if capture time is unavailable). Within that root, the log links to the
+active or exported lap span covering that time and includes `f1.lap.number`.
+If no lap covers it, the log links to the root.
+
 OpenF1 reports the current Race or Sprint result without a publication time
 or revision number. A first observation emits `f1.driver.result.observed`.
 A changed result emits `f1.driver.result.revised`. Observation time does not
