@@ -17,7 +17,8 @@ import (
 
 func replay(settings otelcol.CollectorSettings) *cobra.Command {
 	var db, listen, pace, endpoint, tokenFile string
-	var once, noCircuit, anyType bool
+	var once, noCircuit, anyType, transcribe bool
+	var model, transcribeEndpoint string
 	cmd := &cobra.Command{Use: "replay [selector]", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		selector := "latest"
 		if len(args) > 0 {
@@ -38,6 +39,11 @@ func replay(settings otelcol.CollectorSettings) *cobra.Command {
 		c.Endpoint = endpoint
 		c.Pace = pace
 		c.CircuitEnrichment.Enabled = !noCircuit
+		if transcribe {
+			c.RadioTranscription.Enabled = true
+			c.RadioTranscription.Endpoint = transcribeEndpoint
+			c.RadioTranscription.ModelPath = model
+		}
 		if db == "" {
 			return errors.New("empty database path")
 		}
@@ -67,6 +73,9 @@ func replay(settings otelcol.CollectorSettings) *cobra.Command {
 		}
 		if file != "" {
 			receiver["auth"] = config{"token_file": file}
+		}
+		if transcribe {
+			receiver["radio_transcription"] = config{"enabled": true, "endpoint": transcribeEndpoint, "model_path": model}
 		}
 		raw, err := json.Marshal(config{
 			"receivers":  config{"f1static": receiver},
@@ -125,6 +134,9 @@ func replay(settings otelcol.CollectorSettings) *cobra.Command {
 		}
 	}}
 	f := cmd.Flags()
+	f.BoolVar(&transcribe, "transcribe-radio", false, "Transcribe team radio clips during replay")
+	f.StringVar(&model, "whisper-model", static.DefaultConfig().RadioTranscription.ModelPath, "Local whisper-server model file")
+	f.StringVar(&transcribeEndpoint, "transcribe-endpoint", "", "Use an existing transcription server")
 	f.StringVar(&tokenFile, "token-file", "", "F1 TV archive token file (default ~/.config/bargeboard/f1tv-token if present)")
 	f.StringVar(&db, "db", "./bargeboard.duckdb", "DuckDB file")
 	f.StringVar(&listen, "listen", "127.0.0.1:8000", "Viewer address")

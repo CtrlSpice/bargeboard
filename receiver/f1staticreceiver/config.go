@@ -9,17 +9,19 @@ import (
 	"github.com/CtrlSpice/bargeboard/internal/circuitmap"
 	"github.com/CtrlSpice/bargeboard/internal/f1id"
 	"github.com/CtrlSpice/bargeboard/internal/f1index"
+	"github.com/CtrlSpice/bargeboard/internal/radiotranscribe"
 )
 
 const DefaultEndpoint = "https://livetiming.formula1.com/static"
 
 type Config struct {
-	Enabled     bool   `mapstructure:"enabled"`
-	Endpoint    string `mapstructure:"endpoint"`
-	SessionPath string `mapstructure:"session_path"`
-	Session     string `mapstructure:"session"`
-	Pace        string `mapstructure:"pace"`
-	Auth        struct {
+	RadioTranscription radiotranscribe.Config `mapstructure:"radio_transcription"`
+	Enabled            bool                   `mapstructure:"enabled"`
+	Endpoint           string                 `mapstructure:"endpoint"`
+	SessionPath        string                 `mapstructure:"session_path"`
+	Session            string                 `mapstructure:"session"`
+	Pace               string                 `mapstructure:"pace"`
+	Auth               struct {
 		TokenFile string `mapstructure:"token_file"`
 	} `mapstructure:"auth"`
 	CircuitEnrichment struct {
@@ -29,7 +31,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	c := Config{Endpoint: DefaultEndpoint, Pace: "instant"}
+	c := Config{Endpoint: DefaultEndpoint, Pace: "instant", RadioTranscription: radiotranscribe.DefaultConfig()}
 	c.CircuitEnrichment.Endpoint = circuitmap.DefaultEndpoint
 	c.CircuitEnrichment.Enabled = true
 	return c
@@ -49,6 +51,9 @@ func multiplier(pace string) (int, error) {
 }
 
 func (c Config) Validate() error {
+	if err := c.RadioTranscription.Validate(); err != nil {
+		return err
+	}
 	if err := f1id.ValidateHTTPSOrLoopbackEndpoint("endpoint", c.Endpoint); err != nil {
 		return err
 	}

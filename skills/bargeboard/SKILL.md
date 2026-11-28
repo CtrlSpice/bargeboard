@@ -23,6 +23,17 @@ the meeting, session and database. `trace_id_sample` is an empty string if
 replay produced no driver trace. Without `--once`, Bargeboard runs the viewer
 at `http://127.0.0.1:8000` and leaves it open after replay.
 
+Add `--transcribe-radio --whisper-model PATH` to transcribe team radio with
+a local `whisper-server`. To use a running server instead, pass
+`--transcribe-radio --transcribe-endpoint URL`. Look for
+`f1.team_radio.transcript` logs on the same driver lap or session root as
+the clip. To find transcripts even without a trace link, run this query
+while the viewer is running:
+
+```sh
+odv query "select attributes['f1.team_radio.path']::varchar as clip, body::varchar as transcript from logs where event_name = 'f1.team_radio.transcript'"
+```
+
 Install the CLI from [otel-desktop-viewer](https://github.com/CtrlSpice/otel-desktop-viewer).
 After a `--once` replay, start the viewer with `odv --db ./bargeboard.duckdb`
 and run queries in a second terminal. Copy `trace_id_sample` from the JSON

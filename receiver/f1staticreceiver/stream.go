@@ -86,6 +86,7 @@ func (h *cursors) Pop() any {
 }
 
 type streamPlan struct {
+	sessionPath, token string
 	FrozenReplayPlan
 	snapshot FrozenBatch
 	dir      string
