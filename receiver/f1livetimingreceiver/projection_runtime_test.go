@@ -242,7 +242,7 @@ func TestGraceExpiresDuringReconnect(t *testing.T) {
 }
 
 // One driver completes a lap and makes a pit visit. The radio index arrives
-// after Ends but its capture belongs to the exported driver interval.
+// after Ends but its capture belongs to the driver's first lap.
 func projectionSession(t *testing.T) string {
 	t.Helper()
 	var b strings.Builder
@@ -339,13 +339,17 @@ func TestProjectionRuntime(t *testing.T) {
 			}
 			id := r.state.SessionInfo.Identity
 			root := f1engine.DeterministicRootSpanID(id, 1)
+			lap := func(n int64) pcommon.SpanID { return f1engine.DeterministicLapSpanID(id, 1, "none", n) }
 			bodies := map[string]int{}
 			for _, batch := range ls.AllLogs() {
 				check((&plog.JSONMarshaler{}).MarshalLogs(batch))
 				for _, p := range batch.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().All() {
 					bodies[p.Body().Str()]++
-					if p.Body().Str() == "f1.team_radio.available" && (p.SpanID() != root || p.TraceID() != f1engine.DeterministicTraceID(id, 1)) {
-						t.Fatal("uncorrelated radio")
+					if p.Body().Str() == "f1.team_radio.available" {
+						number, ok := p.Attributes().Get("f1.lap.number")
+						if !ok || number.Int() != 1 || p.SpanID() != lap(1) || p.TraceID() != f1engine.DeterministicTraceID(id, 1) {
+							t.Fatal("expected radio capture on lap 1", p.SpanID(), p.Attributes().AsRaw())
+						}
 					}
 				}
 			}
@@ -370,7 +374,6 @@ func TestProjectionRuntime(t *testing.T) {
 				return
 			}
 			stint := func(n int64) pcommon.SpanID { return f1engine.DeterministicStintSpanID(id, 1, "none", n) }
-			lap := func(n int64) pcommon.SpanID { return f1engine.DeterministicLapSpanID(id, 1, "none", n) }
 			parents := map[pcommon.SpanID]pcommon.SpanID{root: {}, stint(1): root, stint(2): root, lap(1): stint(1), lap(2): stint(2)}
 			for i := int64(1); i <= 3; i++ {
 				parents[f1engine.DeterministicSectorSpanID(id, 1, "none", 1, i)] = lap(1)

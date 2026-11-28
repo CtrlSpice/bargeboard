@@ -10,22 +10,28 @@ import (
 )
 
 type rootInterval struct{ start, end time.Time }
+type exportedLap struct {
+	start, end time.Time
+	phase      string
+	number     int64
+}
 type State struct {
-	SessionInfo sessionInfoState
-	drivers     driverRegistryState
-	series      sessionDataState
-	Status      sessionStatusMirror
-	track       trackStatusMirror
-	laps        lapCountState
-	clock       extrapolatedClockState
-	weather     weatherState
-	radio       teamRadioState
-	timing      timingState
-	roots       map[int64]rootInterval
-	Origin      time.Time
-	spanIDs     map[pcommon.SpanID]spanEntity
-	idCollision bool
-	display     sessionDisplay
+	SessionInfo  sessionInfoState
+	drivers      driverRegistryState
+	series       sessionDataState
+	Status       sessionStatusMirror
+	track        trackStatusMirror
+	laps         lapCountState
+	clock        extrapolatedClockState
+	weather      weatherState
+	radio        teamRadioState
+	timing       timingState
+	roots        map[int64]rootInterval
+	exportedLaps map[int64][]exportedLap
+	Origin       time.Time
+	spanIDs      map[pcommon.SpanID]spanEntity
+	idCollision  bool
+	display      sessionDisplay
 }
 
 type driverDisplay struct{ name, constructor string }
@@ -218,6 +224,11 @@ func (r *Reduction) add(e Effects) {
 	}
 	for i := range e.spans {
 		span := &e.spans[i]
+		if span.kind == spanLap {
+			n := span.driverNumber
+			r.State.exportedLaps = copyMap(r.State.exportedLaps)
+			r.State.exportedLaps[n] = append(slices.Clip(r.State.exportedLaps[n]), exportedLap{span.startTime, span.endTime, span.phase, span.lapNumber})
+		}
 		if span.kind == spanDriverSession {
 			span.attrs = append(slices.Clip(span.attrs), r.State.display.rootAttrs(span.driverNumber)...)
 			r.State.roots = copyMap(r.State.roots)
@@ -225,6 +236,30 @@ func (r *Reduction) add(e Effects) {
 		}
 	}
 	r.Effects = r.Effects.append(e)
+}
+
+func (s State) radioOwner(n int64, at time.Time) (observationOwner, bool) {
+	d, open := s.timing.drivers[n]
+	inOpenRoot := open && containsSpan(d.root, at)
+	root, exported := s.roots[n]
+	inExportedRoot := exported && !at.Before(root.start) && !at.After(root.end)
+	if !inOpenRoot && !inExportedRoot {
+		return observationOwner{}, false
+	}
+	owner := observationOwner{driver: n}
+	if inOpenRoot {
+		owner = owner.at(d, at)
+	}
+	if !owner.lapResolved {
+		// At a shared boundary the new lap owns the timestamp, as for exemplars.
+		for _, lap := range slices.Backward(s.exportedLaps[n]) {
+			if !at.Before(lap.start) && !at.After(lap.end) {
+				owner.lap, owner.phase, owner.lapResolved = lap.number, lap.phase, true
+				break
+			}
+		}
+	}
+	return owner, true
 }
 
 func (s *State) omit(topic string) {
@@ -385,10 +420,7 @@ func (s *State) apply(o sessionObservation, u Update) (Effects, error) {
 	case "WeatherData":
 		s.weather, e, err = reduceWeatherData(s.weather, o, p)
 	case "TeamRadio":
-		s.radio, e, err = reduceTeamRadio(s.radio, o, p, s.drivers, func(n int64, t time.Time) bool {
-			r, ok := s.roots[n]
-			return ok && !t.Before(r.start) && !t.After(r.end)
-		})
+		s.radio, e, err = reduceTeamRadio(s.radio, o, p, s.drivers, s.radioOwner)
 	case "CarData":
 		if !s.timing.sessionEnded {
 			s.timing.cars, e, err = reduceCarData(s.timing.cars, o, p, s.drivers, s.timing.deltaStart, s.timing.drivers)

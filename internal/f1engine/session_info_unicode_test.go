@@ -303,7 +303,7 @@ func TestSessionInfoUnicodeResultShapesStayBounded(t *testing.T) {
 		{sessionInfoRetiredTuples{}, "tuples start count"},
 		{sessionInfoLogicalTuple{}, "season meetingKey sessionName"},
 		{sessionInfoReduction{}, "state disposition routeTransition issues"},
-		{State{}, "SessionInfo drivers series Status track laps clock weather radio timing roots Origin spanIDs idCollision display"},
+		{State{}, "SessionInfo drivers series Status track laps clock weather radio timing roots exportedLaps Origin spanIDs idCollision display"},
 		{Reduction{}, "RetiredDiagnostics State Effects SessionInfoDisposition sessionInfoAuthoritative sessionInfoRouteTransition sessionInfoIssues sessionScopedUpdatesAllowed"},
 	} {
 		typeOf := reflect.TypeOf(test.value)

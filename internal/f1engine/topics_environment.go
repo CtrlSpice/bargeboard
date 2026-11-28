@@ -416,9 +416,9 @@ func publicationFallback(t recordTime, publication time.Time) (time.Time, string
 	return t.at, "observed"
 }
 
-type exportedRootContains func(int64, time.Time) bool
+type radioOwnerLookup func(int64, time.Time) (observationOwner, bool)
 
-func reduceTeamRadio(s teamRadioState, o sessionObservation, raw json.RawMessage, reg driverRegistryState, root exportedRootContains) (teamRadioState, Effects, error) {
+func reduceTeamRadio(s teamRadioState, o sessionObservation, raw json.RawMessage, reg driverRegistryState, lookup radioOwnerLookup) (teamRadioState, Effects, error) {
 	f, err := topicObject(raw)
 	var e Effects
 	if err != nil {
@@ -464,10 +464,16 @@ func reduceTeamRadio(s teamRadioState, o sessionObservation, raw json.RawMessage
 			log := recordLog(o, "f1.team_radio.available", t, q, []keyValue{intAttr("f1.team_radio.index", i), strAttr("f1.team_radio.path", r.path)})
 			if d, ok := resolvedDriver(reg, n); ok {
 				log.attrs = append(log.attrs, driverAttrs(d)...)
-				if root != nil && root(n, t) {
-					log.hasTrace = true
-					log.traceID = DeterministicTraceID(o.Identity, n)
-					log.spanID = DeterministicRootSpanID(o.Identity, n)
+				if lookup != nil {
+					if owner, ok := lookup(n, t); ok {
+						log.hasTrace = true
+						log.traceID = DeterministicTraceID(o.Identity, n)
+						log.spanID = DeterministicRootSpanID(o.Identity, n)
+						if span := owner.lapSpanID(o.Identity); !span.IsEmpty() {
+							log.spanID = span
+							log.attrs = append(log.attrs, intAttr("f1.lap.number", owner.lap))
+						}
+					}
 				}
 			} else {
 				issues |= recordIdentity
