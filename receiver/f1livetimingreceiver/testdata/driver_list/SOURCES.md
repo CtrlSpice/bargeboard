@@ -1,7 +1,7 @@
 # DriverList Test Data
 
-All DriverList payloads in `driver_list_test.go` and
-`driver_registry_test.go` are compact synthetic JSON written for this
+All DriverList payloads in the [driver tests](../../../../internal/f1engine/drivers_test.go)
+are compact synthetic JSON written for this
 repository. They are derived only from the canonical grammar and state-machine
 contract in [Session identity](../../../../docs/architecture.md#session-identity). They are not copied, transformed, or
 re-encoded from Formula 1 Live Timing responses or archives.

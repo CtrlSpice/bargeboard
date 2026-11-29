@@ -495,3 +495,252 @@ func circuitKey(payload json.RawMessage, snapshot bool) (int64, bool) {
 	}
 	return key, true
 }
+
+const sessionInfoRetiredTupleLimit = 256
+
+type sessionInfoLogicalTuple struct {
+	season      int64
+	meetingKey  int64
+	sessionName canonicalSessionName
+}
+
+func (identity SessionInfoIdentity) logicalTuple() sessionInfoLogicalTuple {
+	return sessionInfoLogicalTuple{
+		season:      identity.Season,
+		meetingKey:  identity.meetingKey,
+		sessionName: identity.sessionName,
+	}
+}
+
+type SessionInfoGeneration uint64
+
+type sessionInfoRouteEpoch uint64
+
+type sessionInfoRetiredTuples struct {
+	tuples [sessionInfoRetiredTupleLimit]sessionInfoLogicalTuple
+	start  uint16
+	count  uint16
+}
+
+func (retired sessionInfoRetiredTuples) contains(tuple sessionInfoLogicalTuple) bool {
+	for offset := 0; offset < int(retired.count); offset++ {
+		index := (int(retired.start) + offset) % len(retired.tuples)
+		if retired.tuples[index] == tuple {
+			return true
+		}
+	}
+	return false
+}
+
+func (retired *sessionInfoRetiredTuples) add(tuple sessionInfoLogicalTuple) {
+	if int(retired.count) < len(retired.tuples) {
+		index := (int(retired.start) + int(retired.count)) % len(retired.tuples)
+		retired.tuples[index] = tuple
+		retired.count++
+		return
+	}
+	retired.tuples[retired.start] = tuple
+	retired.start = uint16((int(retired.start) + 1) % len(retired.tuples))
+}
+
+type sessionInfoState struct {
+	Identity          SessionInfoIdentity
+	IdentityAvailable bool
+	Synchronized      bool
+	routeKey          int64
+	routeAvailable    bool
+	schedule          sessionInfoSchedule
+	scheduleAvailable bool
+	Generation        SessionInfoGeneration
+	routeEpoch        sessionInfoRouteEpoch
+	retired           sessionInfoRetiredTuples
+}
+
+type sessionInfoDisposition uint8
+
+const (
+	sessionInfoDispositionUnresolved sessionInfoDisposition = iota
+	sessionInfoDispositionStale
+	SessionInfoDispositionInstalled
+	SessionInfoDispositionRefreshed
+	SessionInfoDispositionReplaced
+	sessionInfoDispositionTokenExhausted
+)
+
+type sessionInfoReduction struct {
+	state           sessionInfoState
+	disposition     sessionInfoDisposition
+	routeTransition bool
+	// Occurrences in this descriptor, not retained invalidity or state history.
+	issues sessionInfoIssueSet
+}
+
+// reduceSessionInfo consumes descriptors produced by parseSessionInfo.
+func reduceSessionInfo(
+	state sessionInfoState,
+	descriptor sessionInfoParseResult,
+) sessionInfoReduction {
+	if !descriptor.identityAvailable {
+		reduction := unsynchronizeSessionInfo(state)
+		reduction.issues = descriptor.issues
+		return reduction
+	}
+
+	incomingTuple := descriptor.identity.logicalTuple()
+	if state.retired.contains(incomingTuple) {
+		state.Synchronized = false
+		return sessionInfoReduction{
+			state:       state,
+			disposition: sessionInfoDispositionStale,
+			issues:      descriptor.issues,
+		}
+	}
+
+	if !state.IdentityAvailable {
+		if state.Generation == ^SessionInfoGeneration(0) {
+			return exhaustedSessionInfoReduction(state, descriptor.issues)
+		}
+		state.Identity = descriptor.identity
+		state.IdentityAvailable = true
+		state.Synchronized = true
+		state.Generation++
+		state.routeEpoch = 0
+		replaceSessionInfoMetadata(&state, descriptor)
+		return sessionInfoReduction{
+			state:       state,
+			disposition: SessionInfoDispositionInstalled,
+			issues:      descriptor.issues,
+		}
+	}
+
+	if state.Identity.logicalTuple() == incomingTuple {
+		routeTransition := state.routeAvailable != descriptor.routeAvailable ||
+			(state.routeAvailable && state.routeKey != descriptor.routeKey)
+		if routeTransition && state.routeEpoch == ^sessionInfoRouteEpoch(0) {
+			return exhaustedSessionInfoReduction(state, descriptor.issues)
+		}
+		state.Synchronized = true
+		if routeTransition {
+			state.routeEpoch++
+		}
+		replaceSessionInfoMetadata(&state, descriptor)
+		return sessionInfoReduction{
+			state:           state,
+			disposition:     SessionInfoDispositionRefreshed,
+			routeTransition: routeTransition,
+			issues:          descriptor.issues,
+		}
+	}
+
+	if state.Generation == ^SessionInfoGeneration(0) {
+		return exhaustedSessionInfoReduction(state, descriptor.issues)
+	}
+	state.retired.add(state.Identity.logicalTuple())
+	state.Identity = descriptor.identity
+	state.Synchronized = true
+	state.Generation++
+	state.routeEpoch = 0
+	replaceSessionInfoMetadata(&state, descriptor)
+	return sessionInfoReduction{
+		state:       state,
+		disposition: SessionInfoDispositionReplaced,
+		issues:      descriptor.issues,
+	}
+}
+
+func unsynchronizeSessionInfo(state sessionInfoState) sessionInfoReduction {
+	state.Synchronized = false
+	return sessionInfoReduction{
+		state:       state,
+		disposition: sessionInfoDispositionUnresolved,
+	}
+}
+
+func exhaustedSessionInfoReduction(state sessionInfoState, issues sessionInfoIssueSet) sessionInfoReduction {
+	state.Synchronized = false
+	return sessionInfoReduction{
+		state:       state,
+		disposition: sessionInfoDispositionTokenExhausted,
+		issues:      issues,
+	}
+}
+
+func replaceSessionInfoMetadata(state *sessionInfoState, descriptor sessionInfoParseResult) {
+	state.routeKey = descriptor.routeKey
+	state.routeAvailable = descriptor.routeAvailable
+	if !state.routeAvailable {
+		state.routeKey = 0
+	}
+	state.schedule = descriptor.schedule
+	state.scheduleAvailable = descriptor.scheduleAvailable
+	if !state.scheduleAvailable {
+		state.schedule = sessionInfoSchedule{}
+	}
+}
+
+var errInvalidNormalizedSessionInfoBatch = errors.New("invalid normalized F1 SessionInfo batch")
+
+// reduceSessionInfoBatch reports false when the batch has no authoritative
+// SessionInfo outcome. Issues describe occurrences in this batch only. The
+// normalized contract permits one feed update or one atomic snapshot with at
+// most one SessionInfo. Callers combining feed results must OR issues separately
+// from the last state/disposition, which can recover later in wire order.
+func reduceSessionInfoBatch(
+	state sessionInfoState,
+	batch Batch,
+) (sessionInfoReduction, bool, error) {
+	const sessionInfoTopic = "SessionInfo"
+	updateIndex := -1
+
+	switch batch.Source {
+	case Feed:
+		if len(batch.RequestedTopics) != 0 || len(batch.PresentTopics) != 0 || len(batch.Updates) != 1 {
+			return sessionInfoReduction{}, false, errInvalidNormalizedSessionInfoBatch
+		}
+		update := batch.Updates[0]
+		if update.Topic == "" || update.Source != batch.Source {
+			return sessionInfoReduction{}, false, errInvalidNormalizedSessionInfoBatch
+		}
+		if update.Topic != sessionInfoTopic {
+			return sessionInfoReduction{}, false, nil
+		}
+		updateIndex = 0
+
+	case Snapshot:
+		requestedTopics, requestedValid := LiveTimingTopicSet(batch.RequestedTopics)
+		if len(batch.RequestedTopics) == 0 || !requestedValid || len(batch.PresentTopics) != len(batch.Updates) {
+			return sessionInfoReduction{}, false, errInvalidNormalizedSessionInfoBatch
+		}
+		if _, presentValid := LiveTimingTopicSet(batch.PresentTopics); !presentValid {
+			return sessionInfoReduction{}, false, errInvalidNormalizedSessionInfoBatch
+		}
+		for index, topic := range batch.PresentTopics {
+			update := batch.Updates[index]
+			if update.Topic != topic || update.Source != batch.Source {
+				return sessionInfoReduction{}, false, errInvalidNormalizedSessionInfoBatch
+			}
+			if _, requested := requestedTopics[topic]; !requested {
+				return sessionInfoReduction{}, false, errInvalidNormalizedSessionInfoBatch
+			}
+			if topic == sessionInfoTopic {
+				updateIndex = index
+			}
+		}
+
+		if _, requested := requestedTopics[sessionInfoTopic]; !requested {
+			return sessionInfoReduction{}, false, nil
+		}
+		if updateIndex == -1 {
+			return unsynchronizeSessionInfo(state), true, nil
+		}
+
+	default:
+		return sessionInfoReduction{}, false, errInvalidNormalizedSessionInfoBatch
+	}
+
+	descriptor, err := parseSessionInfo(batch.Updates[updateIndex].Payload)
+	if err != nil {
+		return sessionInfoReduction{}, false, err
+	}
+	return reduceSessionInfo(state, descriptor), true, nil
+}
