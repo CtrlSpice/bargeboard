@@ -204,7 +204,7 @@ outage metrics are separate from racing metrics.
 ### Logs
 
 Race control contributes indexed messages and team radio contributes clip
-metadata. Bargeboard does not fetch or transcribe the audio. Session, track
+metadata. Session, track
 and rainfall transitions can also produce logs. Source time and observation
 time have separate OTLP fields. High-frequency position and car samples do
 not produce a log per sample.
@@ -214,6 +214,18 @@ exported session root covers the log timestamp (capture time, or publication
 time if capture time is unavailable). Within that root, the log links to the
 active or exported lap span covering that time and includes `f1.lap.number`.
 If no lap covers it, the log links to the root.
+
+Static replay can transcribe clips before delivering the log batch. It checks
+the disk cache by session path and clip path before downloading audio or
+starting a local server. A cache miss downloads at most 8 MiB from the
+archive. Only the archive receives the F1 token. Replay sends the audio and
+prompt to the transcription server and accepts a response of at most 1 MiB.
+A nonempty result adds a `f1.team_radio.transcript` log in the same scope.
+Its body is the trimmed text. It copies both timestamps, clip and driver
+attributes (including `f1.team_radio.path` and `f1.team_radio.index`), and
+any lap number and trace link from the availability log.
+A failed clip leaves the availability log intact. Replay warns once per
+session and continues with later clips.
 
 OpenF1 reports the current Race or Sprint result without a publication time
 or revision number. A first observation emits `f1.driver.result.observed`.

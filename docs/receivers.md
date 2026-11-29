@@ -94,6 +94,25 @@ paced replay. Circuit enrichment defaults to `enabled: true`. Disable
 `circuit_enrichment.enabled` or pass `--no-circuit` to the replay command
 to skip geometry lookups.
 
+Team radio transcription is off by default. Pass `--transcribe-radio` to
+`replay` or set `f1static.radio_transcription.enabled: true`. For local
+transcription, install `whisper-server` (`brew install whisper-cpp` on macOS)
+and point `--whisper-model` or `model_path` at a
+[whisper.cpp model](https://github.com/ggml-org/whisper.cpp/tree/master/models)
+you downloaded separately. The default is
+`~/.cache/bargeboard/whisper/ggml-base.en.bin`. Set `server_binary` to
+select the executable. Otherwise replay looks beside the Bargeboard binary,
+then on `PATH`. It starts the server on loopback for the first uncached clip
+it downloads and stops it when replay ends.
+
+To use an existing server, set `--transcribe-endpoint` or `endpoint` under
+`radio_transcription`. Use HTTPS or loopback HTTP. Supply the base URL or a
+full URL ending in `/inference` or `/transcriptions`. Set `prompt` to replace
+the F1 vocabulary hint. Transcripts in `cache_dir` (default
+`~/.cache/bargeboard/transcripts`) are reused even if the model or prompt
+changes. Each JSON filename is the hex SHA-256 of the session path, a zero
+byte and the clip path, followed by `.json`.
+
 ## openf1
 
 Enable `openf1` in the logs pipeline to observe post-session Race and Sprint

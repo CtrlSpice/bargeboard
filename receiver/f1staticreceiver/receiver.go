@@ -9,10 +9,12 @@ import (
 	"github.com/CtrlSpice/bargeboard/internal/circuitmap"
 	"github.com/CtrlSpice/bargeboard/internal/f1engine"
 	"github.com/CtrlSpice/bargeboard/internal/f1id"
+	"github.com/CtrlSpice/bargeboard/internal/radiotranscribe"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/component/componentstatus"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/receiver"
 	"go.uber.org/zap"
 )
@@ -189,12 +191,18 @@ func (r *staticReceiver) run(ctx context.Context) error {
 			return err
 		}
 	}
-	return r.playBatches(ctx, p.FrozenReplayPlan, p.walk)
+	return r.playBatches(ctx, p.FrozenReplayPlan, p.walk, p.sessionPath, p.token)
 }
 func (r *staticReceiver) play(ctx context.Context, p FrozenReplayPlan) error {
-	return r.playBatches(ctx, p, p.walk)
+	return r.playBatches(ctx, p, p.walk, r.cfg.SessionPath, "")
 }
-func (r *staticReceiver) playBatches(ctx context.Context, p FrozenReplayPlan, walk batchWalk) error {
+func (r *staticReceiver) playBatches(ctx context.Context, p FrozenReplayPlan, walk batchWalk, sessionPath, token string) error {
+	var transcriber *radiotranscribe.Transcriber
+	var warned bool
+	if r.cfg.RadioTranscription.Enabled {
+		transcriber = radiotranscribe.New(r.cfg.RadioTranscription, r.cfg.Endpoint, sessionPath, token)
+		defer transcriber.Close()
+	}
 	var state f1engine.State
 	var tracesFailed, metricsFailed, logsFailed bool
 	var reported f1engine.RacingDiagnostics
@@ -231,8 +239,16 @@ func (r *staticReceiver) playBatches(ctx context.Context, p FrozenReplayPlan, wa
 			logs := f1engine.ProjectLogs(version, e)
 			for _, resource := range logs.ResourceLogs().All() {
 				for _, scope := range resource.ScopeLogs().All() {
-					for _, l := range scope.LogRecords().All() {
+					records := scope.LogRecords()
+					for i := range records.Len() {
+						l := records.At(i)
 						l.SetObservedTimestamp(pcommon.NewTimestampFromTime(now))
+						if transcriber != nil {
+							if err := appendTranscript(ctx, transcriber, records, l); err != nil && !warned && r.settings.Logger != nil {
+								r.settings.Logger.Warn("Team radio transcription failed", zap.Error(err))
+								warned = true
+							}
+						}
 					}
 				}
 			}
@@ -292,4 +308,24 @@ func (r *staticReceiver) playBatches(ctx context.Context, p FrozenReplayPlan, wa
 		err = errors.Join(err, errors.New("log delivery failed"))
 	}
 	return err
+}
+
+func appendTranscript(ctx context.Context, t *radiotranscribe.Transcriber, records plog.LogRecordSlice, source plog.LogRecord) error {
+	if source.Body().Str() != "f1.team_radio.available" {
+		return nil
+	}
+	clip, ok := source.Attributes().Get("f1.team_radio.path")
+	if !ok {
+		return nil
+	}
+	text, err := t.Transcribe(ctx, clip.Str())
+	if err != nil || text == "" {
+		return err
+	}
+	rec := records.AppendEmpty()
+	source.CopyTo(rec)
+	rec.Body().SetStr(text)
+	rec.SetEventName("f1.team_radio.transcript")
+	rec.Attributes().PutStr("f1.event.type", rec.EventName())
+	return nil
 }

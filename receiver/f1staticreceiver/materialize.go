@@ -227,7 +227,7 @@ func openPlan(ctx context.Context, c Config) (*streamPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &streamPlan{FrozenReplayPlan: meta, dir: dir, minimum: 1<<63 - 1}
+	p := &streamPlan{FrozenReplayPlan: meta, dir: dir, minimum: 1<<63 - 1, sessionPath: c.SessionPath, token: token}
 	ok := false
 	defer func() {
 		if !ok {
