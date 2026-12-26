@@ -150,12 +150,14 @@ Run `bargeboard --config path/to/config.yaml` with the installed binary or
 - [Architecture and OTLP signals](docs/architecture.md)
 - [Release downloads, verification and packaging](docs/releases.md)
 
+## Contribute
+
+Bug reports and ideas are welcome in GitHub issues, though I am not taking outside pull requests.
+
 ## Acknowledgements
 
 - [OpenF1](https://openf1.org/) for public historical F1 timing and telemetry
   data that informs the accepted future Go source architecture.
-- [@anthropic-ai/claude-code](https://docs.claude.com/claude-code) for being the
-  world's most patient pair-programmer through this project.
 
 ## License
 
